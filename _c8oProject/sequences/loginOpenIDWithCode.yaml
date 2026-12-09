@@ -1,0 +1,74 @@
+comment: |
+  Perform the OAuth flow for OpenID with an authorization code (response_type code)
+  
+  The code that the provider gave to the callback page getToken.html is exchanged at the token endpoint of the provider with the client id and secret of this server (lib_oauth.openid.clientid, lib_oauth.openid.clientsecret.secret) and the redirect URI of lib_oauth.callback.base_url, computed on the server (see js/openid_code.js).
+  
+  The access token and the id_token of the answer are then verified, stored in the user's session and signed in by loginOpenIDWithAccessToken, whose answer is returned as it is.
+  
+↓Input_variables [steps.InputVariablesStep-1800400000001]: 
+↓ExchangeCode [steps.SimpleStep-1800400000003]: 
+  comment: Exchanges the code at the token endpoint of the discovery document of the provider (lib_oauth.openid.issuer, or the issuer of lib_oauth.openid.endpoint) in a plain Java request that the engine does not trace; the redirect URI is computed from lib_oauth.callback.base_url and never taken from the request; only the reason of a refusal is logged
+  expression: |
+    'include("js/jwt_verify.js");
+    include("js/openid_code.js");
+    var exchange = libOAuthOpenIdCode.exchange(code == null ? "" : String(code));
+    code_exchanged = exchange.ok;
+    exchanged_access_token = exchange.ok ? exchange.access_token : "";
+    exchanged_id_token = exchange.ok ? exchange.id_token : "";
+    if (!exchange.ok) {
+    	log.warn("(lib_OAuth.loginOpenIDWithCode) code rejected: " + exchange.error);
+    }
+    '
+↓RejectUnexchangedCode [steps.IfStep-1800400000005]: 
+  condition: '!code_exchanged'
+  ↓LoginRejected [steps.XMLElementStep-1800400000007]: 
+    nodeName: login
+    nodeText: ko
+  ↓Return [steps.ReturnStep-1800400000008]: 
+↓ExchangedAccessToken [steps.ElementStep-1800400000009]: 
+  comment: The access token of the answer of the token endpoint, for the call below only
+  expression: exchanged_access_token
+  nodeName: access_token
+  output: false
+↓ExchangedIdToken [steps.ElementStep-1800400000010]: 
+  comment: The id_token of the answer of the token endpoint, for the call below only
+  expression: exchanged_id_token
+  nodeName: id_token
+  output: false
+↓Call_Sequence [steps.SequenceStep-1800400000011]: 
+  comment: Same verification (introspection, issuer JWKS), session, groups and answer as the implicit flow
+  output: false
+  sourceSequence: lib_OAuth.loginOpenIDWithAccessToken
+  ↓access_token [variables.StepVariable-1800400000012]: 
+    sourceDefinition: 
+      - xmlizable: 
+        - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
+        - com.twinsoft.convertigo.beans.common.XMLVector: 
+          - java.lang.String: 
+            - ↑value: 1800400000009
+          - java.lang.String: 
+            - ↑value: ./text()
+    visibility: '-1'
+  ↓id_token [variables.StepVariable-1800400000013]: 
+    sourceDefinition: 
+      - xmlizable: 
+        - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
+        - com.twinsoft.convertigo.beans.common.XMLVector: 
+          - java.lang.String: 
+            - ↑value: 1800400000010
+          - java.lang.String: 
+            - ↑value: ./text()
+    visibility: '-1'
+↓Answer [steps.XMLCopyStep-1800400000014]: 
+  comment: The answer of loginOpenIDWithAccessToken (login, authUser, JWT, error)
+  sourceDefinition: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
+      - com.twinsoft.convertigo.beans.common.XMLVector: 
+        - java.lang.String: 
+          - ↑value: 1800400000011
+        - java.lang.String: 
+          - ↑value: ./document/*
+↓code [variables.RequestableVariable-1800400000015]: 
+  comment: The authorization code given by the provider to the callback page getToken.html (response_type code)
+  visibility: '-1'

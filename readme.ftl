@@ -194,7 +194,7 @@ ${lineBreak}
 | lib_oauth.github.keysecret.secret | yes      | GitHub OAuth client secret sent as `keySecret` during code-to-token exchange |
 
 <a id="auth-mode-openid"></a>
-### OpenID Login (loginOpenIDWithAccessToken / checkAccessOpenID)
+### OpenID Login (loginOpenIDWithAccessToken / loginOpenIDWithCode / checkAccessOpenID)
 
 | symbol                                | Required | Usage |
 |---------------------------------------|----------|-------|
@@ -202,12 +202,14 @@ ${lineBreak}
 | lib_oauth.openid.endpoint             | yes      | OpenID provider endpoint returned by `GetOAuthCredentials` for client-side OAuth/OpenID actions |
 | lib_oauth.openid.clientsecret.secret  | optional | OpenID client secret (required for providers/flows needing a confidential client) |
 | lib_oauth.openid.instrospect_url      | yes      | Introspection endpoint used by `loginOpenIDWithAccessToken` |
-| lib_oauth.openid.issuer               | optional | Issuer whose discovery document and JWKS verify the access token; defaults to the `iss` of the introspection response |
+| lib_oauth.openid.issuer               | optional | Issuer whose discovery document and JWKS verify the access token; defaults to the `iss` of the introspection response. For `loginOpenIDWithCode`, issuer whose discovery document gives the token endpoint; defaults to the issuer of `lib_oauth.openid.endpoint` |
 | lib_oauth.openid.audience             | optional | Comma separated access token audiences accepted besides `lib_oauth.openid.clientid` |
 | lib_oauth.openid.scope                | optional | Scopes of the OpenID sign-in returned URL encoded by `GetOAuthCredentials` (`OpenIDScope`); default `openid profile email` |
 | lib_oauth.openid.groups_claim         | optional | Claim holding the groups of the user, kept in the session key `oAuthOpenIDGroups` (see [OpenID scopes and groups](#openid-scopes-and-groups)); empty: no group read |
 
 `redirect_uri` is sent by the client application and must match the redirect URI configured on each provider.
+
+`loginOpenIDWithCode` (authorization code flow) needs `lib_oauth.openid.clientsecret.secret` (confidential client) and computes its `redirect_uri` on the server from `lib_oauth.callback.base_url`: `<base>/projects/lib_OAuth/getToken.html`, `https://c8ocloud.convertigo.net/convertigo` being the default base.
 ${lineBreak}
 </#macro>
 

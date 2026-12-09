@@ -737,6 +737,99 @@ var libOAuthJwt = (function () {
 		});
 	};
 
+	/* ------------------------------------------------ OpenID code flow provider */
+
+	var ISSUER_TTL_MS = DISCOVERY_TTL_MS;
+	var MAX_ISSUER_LOOKUPS = 6;
+
+	// The authorization endpoint as the discovery documents write it: no query, no fragment, no trailing slash.
+	function endpointKey(url) {
+		return String(url).replace(/[?#].*$/, "").replace(/\/+$/, "");
+	}
+
+	// The issuers to try for an authorization endpoint: its parent paths, the nearest first, then its origin.
+	function issuerCandidates(endpoint) {
+		var match = /^(https?:\/\/[^\/?#]+)(\/[^?#]*)?$/i.exec(endpointKey(endpoint));
+		if (match == null) {
+			return [];
+		}
+		// "/realms/c8o/protocol/openid-connect/auth" -> ["", "realms", "c8o", "protocol", "openid-connect", "auth"]
+		var segments = (match[2] || "").split("/");
+		var candidates = [];
+		for (var end = segments.length - 1; end >= 1 && candidates.length < MAX_ISSUER_LOOKUPS; end--) {
+			candidates.push(match[1] + segments.slice(0, end).join("/"));
+		}
+		return candidates;
+	}
+
+	// The discovery document of a candidate issuer when its issuer is that candidate (a trailing slash aside, as the
+	// https://tenant.auth0.com/ issuers), null when it cannot be read or names another issuer.
+	function issuerDiscovery(candidate) {
+		try {
+			var config = discovery(wellKnown(candidate));
+			return endpointKey(config.issuer) === endpointKey(candidate) ? config : null;
+		} catch (e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Discovery document of the OpenID provider for the authorization code flow (loginOpenIDWithCode):
+	 * - the issuer lib_oauth.openid.issuer when it is set (the issuer of its discovery document must be the same);
+	 * - else the issuer of the authorization endpoint lib_oauth.openid.endpoint (the one the sign-in page opens): the
+	 *   nearest parent path of that endpoint whose discovery document names it as its authorization_endpoint
+	 *   (Keycloak .../realms/<realm>/protocol/openid-connect/auth, Okta .../oauth2/<server>/v1/authorize, Auth0
+	 *   /authorize). The issuer found is cached like the discovery documents.
+	 * Its token_endpoint must be an https URL (http only for a loopback provider).
+	 * Returns { ok: true, issuer, token_endpoint } or { ok: false, error }.
+	 */
+	api.openIdProviderConfiguration = function () {
+		return guard(function () {
+			var config;
+			var configuredIssuer = optionalSymbol("lib_oauth.openid.issuer");
+			if (configuredIssuer) {
+				if (!isAllowedUrl(configuredIssuer)) {
+					fail("OpenID issuer must be an https URL");
+				}
+				config = discovery(wellKnown(configuredIssuer));
+				if (config.issuer !== configuredIssuer) {
+					fail("discovery issuer does not match the configured issuer");
+				}
+			} else {
+				var endpoint = configured("lib_oauth.openid.endpoint");
+				if (!isAllowedUrl(endpoint)) {
+					fail("OpenID authorization endpoint must be an https URL");
+				}
+				var key = "openid-issuer:" + endpointKey(endpoint);
+				var cached = platform().cacheGet(key);
+				var now = platform().now();
+				if (cached != null) {
+					var separator = cached.indexOf("|");
+					var age = now - Number(cached.substring(0, separator));
+					if (age >= 0 && age < ISSUER_TTL_MS) {
+						config = issuerDiscovery(cached.substring(separator + 1));
+					}
+				}
+				var candidates = config ? [] : issuerCandidates(endpoint);
+				for (var i = 0; i < candidates.length && !config; i++) {
+					var found = issuerDiscovery(candidates[i]);
+					if (found != null && isString(found.authorization_endpoint) &&
+							endpointKey(found.authorization_endpoint) === endpointKey(endpoint)) {
+						config = found;
+						platform().cachePut(key, now + "|" + candidates[i]);
+					}
+				}
+				if (!config) {
+					fail("no discovery document names lib_oauth.openid.endpoint as its authorization endpoint: set lib_oauth.openid.issuer");
+				}
+			}
+			if (!isAllowedUrl(config.token_endpoint)) {
+				fail("discovery document without a usable token_endpoint");
+			}
+			return { ok: true, issuer: String(config.issuer), token_endpoint: String(config.token_endpoint) };
+		});
+	};
+
 	/* --------------------------------------------------------- OpenID groups */
 
 	var GROUPS_MAX = 200;

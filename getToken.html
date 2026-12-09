@@ -97,8 +97,13 @@
 			
 			var url = window.location.href;
 			var parsedResponse = {};
-			
-		 	responseParams = ((url).split("#")[1]).split("&");
+
+			// implicit flow (Microsoft, OpenID id_token+token): the answer is in the fragment;
+			// authorization code flow (OpenID code): the code and the state are in the query string
+			var hashIndex = url.indexOf("#");
+			var queryIndex = url.indexOf("?");
+			var responseParams = hashIndex != -1 ? url.substring(hashIndex + 1).split("&") :
+				queryIndex != -1 ? url.substring(queryIndex + 1).split("&") : [];
 	        for (var i = 0; i < responseParams.length; i++) {
 	             parsedResponse[responseParams[i].split("=")[0]] = unescape(responseParams[i].split("=")[1]);
 	        }
@@ -106,6 +111,13 @@
 	            parsedResponse["access_token"] !== null) {
 	        		//console.log("access token is : " + parsedResponse["access_token"]);
 	        		// posted only to an opener of an allowed origin, then the popup closes (js/oauth_callback.js)
+	        		c8oOAuthCallback.deliver(parsedResponse);
+	        } else if (hashIndex == -1 && parsedResponse["code"] !== undefined &&
+	            parsedResponse["code"] !== null && parsedResponse["state"] == "c8ocsrf") {
+	        		// the code is exchanged by the login sequence (loginOpenIDWithCode); "none" is the access_token the
+	        		// application waits for in a code flow, as on getTokenGoogle.html and getTokenLinkedIn.html
+	        		parsedResponse["access_token"] = "none";
+	        		parsedResponse["redirect_uri"] = url.substring(0, queryIndex);
 	        		c8oOAuthCallback.deliver(parsedResponse);
 	        } else {
 	        	console.log("Error on oAuth");

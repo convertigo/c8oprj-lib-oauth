@@ -20,6 +20,7 @@
     |lib_oauth.openid.clientsecret.secret	| The Openid Client Secret             |
     |lib_oauth.openid.introspect_url	| The Openid introspect API endpoint URL       |
     |lib_oauth.openid.issuer	| Optional. The OpenID issuer URL used to verify access tokens (defaults to the iss of the introspection response) |
+    |lib_oauth.callback.base_url	| Optional. The Convertigo base URL of the callback pages, as https://forms.example.com/convertigo (empty: https://c8ocloud.convertigo.net/convertigo). The authorization code flow of OpenID (*loginOpenIDWithCode*) computes its redirect URI from it: <base>/projects/lib_OAuth/getToken.html |
     |lib_oauth.openid.audience	| Optional. Comma separated access token audiences accepted besides the OpenID client id |
     |lib_oauth.callback.allowed_origins	| Optional. Comma separated origins (https://host[:port]) of the applications of other servers allowed to receive the answer of the callback pages; the applications of this server are always allowed |
     |lib_oauth.openid.scope	| Optional. Scopes requested by the OpenID sign-in, separated by spaces or commas (default `openid profile email`; `openid` is always requested) |
@@ -37,6 +38,17 @@
         - opaque access token: the introspection client_id or aud must contain lib_oauth.openid.clientid (or a lib_oauth.openid.audience value); the claims are the introspection response.
         - JWT access token: also signed by the issuer (discovery of lib_oauth.openid.issuer, or of the introspection iss) and issued for the client id (aud, azp, client_id or cid claim, or introspection client_id / aud).
         - Microsoft Entra (issuer login.microsoftonline.com / sts.windows.net, or a nonce in the access token header as in Graph tokens, which only Microsoft can verify): the id_token variable is verified instead (issuer, aud = client id, at_hash of the access token, sub equal to the introspected sub); without id_token the opaque token rules apply.
+    
+    ## OpenID authorization code flow
+    
+    By default the OpenID sign-in uses the implicit flow (response_type `id_token+token`, *loginOpenIDWithAccessToken*). For a provider that refuses it (as Keycloak when the implicit flow of the client is off), the application asks for an authorization code (response_type `code`) and calls *loginOpenIDWithCode* with it.
+    
+    - the callback page *getToken.html* gives the code (query string) to the application, with the state of the OAuth action;
+    - *loginOpenIDWithCode* exchanges the code at the `token_endpoint` of the discovery document of the provider: the one of lib_oauth.openid.issuer when it is set, else the one of the issuer of lib_oauth.openid.endpoint (the nearest parent path of the authorization endpoint whose discovery document names it, as `https://idp.example.com/realms/<realm>` for Keycloak). The client authenticates with lib_oauth.openid.clientid and lib_oauth.openid.clientsecret.secret (HTTP Basic, `client_secret_basic`): the client of the provider is a confidential one;
+    - the redirect URI of the exchange is computed on the server from lib_oauth.callback.base_url, never taken from the request: `<base>/projects/lib_OAuth/getToken.html`, the URI the sign-in page sent (GetOAuthCallbacks of lib_UserManager_ui_ngx);
+    - the access token and the id_token of the answer are then verified, stored in the session and signed in exactly as by *loginOpenIDWithAccessToken* (introspection, issuer JWKS, groups), whose answer *loginOpenIDWithCode* returns.
+    
+    The code and the tokens are never written in the logs. PKCE is not used: the OAuth action of the Mobile Builder builds the authorization URL and gives no code verifier to the login sequence.
     
     ## OpenID scopes and groups
     
@@ -88,6 +100,7 @@
   ↓loginGoogleWithCode [sequences.GenericSequence]: 🗏 sequences/loginGoogleWithCode.yaml
   ↓loginLinkedInWithCode [sequences.GenericSequence]: 🗏 sequences/loginLinkedInWithCode.yaml
   ↓loginOpenIDWithAccessToken [sequences.GenericSequence]: 🗏 sequences/loginOpenIDWithAccessToken.yaml
+  ↓loginOpenIDWithCode [sequences.GenericSequence]: 🗏 sequences/loginOpenIDWithCode.yaml
   ↓setLastConnected [sequences.GenericSequence]: 🗏 sequences/setLastConnected.yaml
   ↓SignOut [sequences.GenericSequence]: 🗏 sequences/SignOut.yaml
   ↓project [references.ProjectSchemaReference]: 
