@@ -10,7 +10,13 @@
  * - the origin of this page: the applications served by this Convertigo server (OAuth action with its default callback);
  * - the origins of the symbol lib_oauth.callback.allowed_origins, read by the getCallbackOrigins sequence: the
  *   applications of other servers that use the callback of this server (comma or space separated, scheme, host and
- *   port only, as https://forms.example.com or http://localhost:18080; '*', paths and patterns are ignored).
+ *   port only, as https://forms.example.com or http://localhost:18080; '*', paths and patterns are ignored);
+ * - any port of a loopback host of the symbol written with the port '*' (http://localhost:*, http://127.0.0.1:*,
+ *   http://[::1]:*, or https): development servers whose port changes, as the preview of an application in the
+ *   Studio. That is the only pattern: '*' alone and any other host with a port '*' are ignored.
+ *
+ * The page cannot read the origin of its opener, so the answer is posted to each port of such a host: the browser
+ * delivers it only to the opener, on the port it runs on.
  *
  * This file is loaded by the callback pages in the browser (it is not a server side script).
  */
@@ -18,6 +24,10 @@
 	"use strict";
 
 	var ENTRY = /^https?:\/\/(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?\/?$/;
+	// A loopback host with any port: scheme and host only, no path.
+	var LOOPBACK_ANY_PORT = /^(https?):\/\/(localhost|127\.0\.0\.1|\[::1\]):\*\/?$/i;
+	var ANY_PORT = ":*";
+	var LAST_PORT = 65535;
 
 	// The origin of an entry of the symbol (scheme, host and port, normalized), or null when it is not one.
 	function originOf(entry) {
@@ -33,11 +43,18 @@
 		}
 	}
 
+	// The entries of the value of the symbol.
+	function entries(value) {
+		return ("" + (typeof value === "string" ? value : "")).split(/[\s,;]+/).filter(function (entry) {
+			return entry !== "";
+		});
+	}
+
 	// The origins of the value of the symbol, without duplicates; invalid entries are ignored.
 	function allowedOrigins(value) {
 		var origins = [];
-		("" + (typeof value === "string" ? value : "")).split(/[\s,;]+/).forEach(function (entry) {
-			var origin = entry ? originOf(entry) : null;
+		entries(value).forEach(function (entry) {
+			var origin = originOf(entry);
 			if (origin && origins.indexOf(origin) === -1) {
 				origins.push(origin);
 			}
@@ -45,19 +62,48 @@
 		return origins;
 	}
 
-	// The target origins of the answer: the origin of this page, then the allowed origins of the symbol.
+	// The loopback hosts of the value of the symbol allowed on any port, as "http://localhost:*" (scheme and host in
+	// lower case), without duplicates.
+	function anyPortHosts(value) {
+		var hosts = [];
+		entries(value).forEach(function (entry) {
+			var match = LOOPBACK_ANY_PORT.exec(entry);
+			var host = match ? match[1].toLowerCase() + "://" + match[2].toLowerCase() + ANY_PORT : null;
+			if (host && hosts.indexOf(host) === -1) {
+				hosts.push(host);
+			}
+		});
+		return hosts;
+	}
+
+	// The target origins of the answer: the origin of this page, then the allowed origins of the symbol, then its
+	// loopback hosts allowed on any port ("http://localhost:*").
 	function targets(ownOrigin, value) {
 		var list = [];
 		var own = originOf(ownOrigin);
 		if (own) {
 			list.push(own);
 		}
-		allowedOrigins(value).forEach(function (origin) {
+		allowedOrigins(value).concat(anyPortHosts(value)).forEach(function (origin) {
 			if (list.indexOf(origin) === -1) {
 				list.push(origin);
 			}
 		});
 		return list;
+	}
+
+	// The origins of a target: the target itself, or each port of a loopback host allowed on any port (its default port
+	// is the origin without port, as new URL() gives it).
+	function expand(target, each) {
+		if (target.slice(-ANY_PORT.length) !== ANY_PORT) {
+			each(target);
+			return;
+		}
+		var host = target.slice(0, -ANY_PORT.length);
+		var defaultPort = host.indexOf("https:") === 0 ? 443 : 80;
+		for (var port = 1; port <= LAST_PORT; port++) {
+			each(port === defaultPort ? host : host + ":" + port);
+		}
 	}
 
 	// The value of the symbol, from the getCallbackOrigins sequence of this project ("" when it cannot be read). The call
@@ -102,12 +148,20 @@
 		}
 		return readSymbol(options.timeout).then(function (value) {
 			var list = targets(global.location.origin, value);
-			list.forEach(function (origin) {
-				try {
-					opener.postMessage(answer, origin);
-				} catch (e) {
-					// closed opener: nothing to deliver
-				}
+			var posted = {};
+			list.forEach(function (target) {
+				expand(target, function (origin) {
+					// an origin is posted once (an allowed origin can also be a port of a loopback host)
+					if (posted[origin] || opener.closed) {
+						return;
+					}
+					posted[origin] = true;
+					try {
+						opener.postMessage(answer, origin);
+					} catch (e) {
+						// closed opener: nothing to deliver
+					}
+				});
 			});
 			if (options.close !== false) {
 				global.close();
@@ -119,7 +173,9 @@
 	global.c8oOAuthCallback = {
 		originOf: originOf,
 		allowedOrigins: allowedOrigins,
+		anyPortHosts: anyPortHosts,
 		targets: targets,
+		expand: expand,
 		readSymbol: readSymbol,
 		deliver: deliver
 	};

@@ -21,7 +21,7 @@ This is the OAuth Library for Convertigo applications. This library is used in c
 |lib_oauth.openid.introspect_url	| The Openid introspect API endpoint URL       |
 |lib_oauth.openid.issuer	| Optional. The OpenID issuer URL used to verify access tokens (defaults to the iss of the introspection response) |
 |lib_oauth.openid.audience	| Optional. Comma separated access token audiences accepted besides the OpenID client id |
-|lib_oauth.callback.allowed_origins	| Optional. Comma separated origins (https://host[:port]) of the applications of other servers allowed to receive the answer of the callback pages; the applications of this server are always allowed |
+|lib_oauth.callback.allowed_origins	| Optional. Comma separated origins (https://host[:port]) of the applications of other servers allowed to receive the answer of the callback pages; the applications of this server are always allowed. For a development server whose port changes (as the preview of an application in the Studio), `http://localhost:*`, `http://127.0.0.1:*` or `http://[::1]:*` allows that host on any port |
 |lib_oauth.openid.scope	| Optional. Scopes requested by the OpenID sign-in, separated by spaces or commas (default `openid profile email`; `openid` is always requested) |
 |lib_oauth.openid.groups_claim	| Optional. Claim that holds the groups of an OpenID user (for example `groups`, `roles` or `realm_access.roles`); empty: the groups are not read |
 

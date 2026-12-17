@@ -84,6 +84,71 @@ test('the allowed origins are exact http(s) origins; *, patterns, paths and othe
     ['https://c8ocloud.example.net', 'https://forms.example.com']);
 });
 
+test('a loopback host written with the port * is allowed on any port; no other pattern is', () => {
+  const { api } = sandbox();
+  const hosts = (value) => JSON.parse(JSON.stringify(api.anyPortHosts(value)));
+  assert.deepEqual(hosts('http://localhost:*, HTTP://LocalHost:*/ ;http://127.0.0.1:*\nhttps://[::1]:*'),
+    ['http://localhost:*', 'http://127.0.0.1:*', 'https://[::1]:*']);
+  for (const wrong of ['*', ':*', 'http://*:*', 'http://*', 'http://example.com:*', 'https://forms.example.com:*',
+    'http://localhost.example.com:*', 'http://127.0.0.2:*', 'http://0.0.0.0:*', 'http://[::]:*', 'http://localhost:4*',
+    'http://localhost:**', 'http://localhost*', 'http://localhost:*/path', 'http://localhost:*?x=1', 'http://user@localhost:*',
+    'ftp://localhost:*', 'ws://localhost:*', 'localhost:*', 'http://localhost', 'http://localhost:18080', '']) {
+    assert.deepEqual(hosts(wrong), [], wrong);
+  }
+  assert.deepEqual(hosts(undefined), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(api.allowedOrigins('http://localhost:*, http://127.0.0.1:*'))), [],
+    'not an exact origin');
+  assert.deepEqual(JSON.parse(JSON.stringify(api.targets('http://localhost:18080', 'http://localhost:*, https://forms.example.com, http://example.com:*'))),
+    ['http://localhost:18080', 'https://forms.example.com', 'http://localhost:*']);
+});
+
+test('a loopback host allowed on any port expands to its 65535 ports, the default port without port', () => {
+  const { api } = sandbox();
+  const list = [];
+  api.expand('http://localhost:*', (origin) => list.push(origin));
+  assert.equal(list.length, 65535);
+  assert.equal(new Set(list).size, 65535);
+  assert.equal(list[0], 'http://localhost:1');
+  assert.equal(list[65534], 'http://localhost:65535');
+  assert.ok(list.includes('http://localhost'));
+  assert.ok(!list.includes('http://localhost:80'));
+  assert.ok(list.includes('http://localhost:44008'));
+  for (const origin of list) assert.equal(api.originOf(origin), origin, origin);
+  const secure = [];
+  api.expand('https://[::1]:*', (origin) => secure.push(origin));
+  assert.ok(secure.includes('https://[::1]') && !secure.includes('https://[::1]:443') && secure.includes('https://[::1]:80'));
+  const exact = [];
+  api.expand('https://forms.example.com', (origin) => exact.push(origin));
+  assert.deepEqual(exact, ['https://forms.example.com']);
+});
+
+test('deliver posts once to each port of a loopback host allowed on any port, besides the exact origins', async () => {
+  const answer = { access_token: 'AT', id_token: 'IT', state: '12345' };
+  const s = sandbox({ origin: 'http://localhost:18080',
+    fetchResult: { origins: 'http://localhost:44008, http://localhost:*, http://localhost:*, http://example.com:*' } });
+  const targets = await s.api.deliver(answer);
+  assert.deepEqual(JSON.parse(JSON.stringify(targets)), ['http://localhost:18080', 'http://localhost:44008', 'http://localhost:*']);
+  const posted = s.posts.map((post) => post.target);
+  assert.equal(posted.length, 65535, 'each port of localhost once');
+  assert.equal(new Set(posted).size, 65535);
+  assert.deepEqual(posted.slice(0, 2), ['http://localhost:18080', 'http://localhost:44008']);
+  assert.ok(posted.every((origin) => /^http:\/\/localhost(:\d+)?$/.test(origin)), 'no other host');
+  for (const post of s.posts) assert.equal(post.data, answer);
+  assert.equal(s.closed(), 1);
+});
+
+test('deliver stops posting when the opener is closed', async () => {
+  const s = sandbox({ fetchResult: { origins: 'http://127.0.0.1:*' } });
+  const postMessage = s.window.opener.postMessage;
+  s.window.opener.postMessage = (data, target) => {
+    postMessage(data, target);
+    if (s.posts.length === 10) s.window.opener.closed = true;
+  };
+  await s.api.deliver({ access_token: 'AT' });
+  assert.equal(s.posts.length, 10);
+  assert.equal(s.closed(), 1);
+});
+
 test('deliver posts the answer to the origin of the page and to the allowed origins only, then closes the popup', async () => {
   const answer = { access_token: 'AT', id_token: 'IT', token_type: 'Bearer', state: '12345' };
   const s = sandbox({ fetchResult: { origins: 'https://forms.example.com, *, https://*.example.com, https://evil.example/x' } });
@@ -223,7 +288,8 @@ for (const browserName of browserNames) {
     const servers = await startServers();
     const context = await browser.newContext();
     try {
-      servers.allowed = servers.origin('allowed') + ', *, http://127.0.0.1:*';
+      // the servers run on 127.0.0.1: a pattern on another host does not reach the foreign opener
+      servers.allowed = servers.origin('allowed') + ', *, http://localhost:*, http://127.0.0.2:*, http://example.com:*';
       const flows = [
         { name: 'Microsoft', page: 'getToken.html', mode: 'fragment', state: '12345',
           expect: { access_token: 'AT-c8oforms', token_type: 'Bearer', expires_in: '3599', scope: 'User.Read', id_token: 'IT.x.y', state: '12345', session_state: 's1' } },
@@ -253,6 +319,16 @@ for (const browserName of browserNames) {
         for (const call of servers.sequenceCalls) {
           assert.equal(call.query, '?__sequence=getCallbackOrigins&__removeSession=true');
           assert.equal(call.cookie, null);
+        }
+      });
+      await t.test('http://127.0.0.1:* lets an application of any port of 127.0.0.1 sign in (Studio preview)', async () => {
+        servers.allowed = 'http://127.0.0.1:*';
+        for (const flow of flows) {
+          const start = Date.now();
+          const r = await signIn(context, servers, { from: 'foreign', ...flow });
+          t.diagnostic(`${browserName} ${flow.name}: answer delivered in ${Date.now() - start} ms`);
+          assert.deepEqual(r.received, [{ origin: servers.origin('callback'), data: flow.expect }], flow.name);
+          assert.deepEqual(r.result, flow.expect, flow.name);
         }
       });
       await t.test('without the symbol, only an application of the callback server gets the answer', async () => {
